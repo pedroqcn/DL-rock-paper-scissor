@@ -1,0 +1,18 @@
+{
+  "seed": 4343,
+  "fractions": {
+    "train": 0.7,
+    "val": 0.15,
+    "test": 0.15
+  },
+  "hagrid_cap_per_gesture": 1500,
+  "hagrid_label_map": {
+    "fist": "rock",
+    "palm": "paper",
+    "peace": "scissors"
+  },
+  "kaggle_policy": "train_only",
+  "min_box_px": 16,
+  "box_format": "normalized [x_topleft, y_topleft, w, h]; empty for kaggle",
+  "manifest_sha1_of_paths": "c122644686e9b2187ce77a6d7280532968c866b9"
+}
