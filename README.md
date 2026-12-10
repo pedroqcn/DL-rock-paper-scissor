@@ -15,7 +15,19 @@ How the split works:
 - The Kaggle images have no person IDs, so all of them go to **train only**. Validation and test are HaGRID only.
 - The script stops with an error if any participant, file hash or path appears in more than one split. Seed 4343 makes the output identical on every run.
 
-Outputs: `manifest.csv` (one row per image, with split, gesture, participant and normalized `[x, y, w, h]` hand box; the box is empty for Kaggle), `summary.csv`, `excluded.csv` and `config.json`.
+Outputs: `manifest.csv` (one row per image, with split, gesture, participant and normalized `[x, y, w, h]` hand box; the box is empty for Kaggle), `split.csv`, `summary.csv`, `excluded.csv` and `config.json`.
+
+`splits/split.csv` is the HaGRID part of the same split in the shared training/eval format (`image_path, participant_id, label, split, x, y, width, height`; paths relative to the extracted `hagrid-sample-30k-384p` folder). **Train and evaluate with this file**, not with a locally regenerated `prepare_split.py` output, so the test participants stay unseen:
+
+```sh
+python3 train.py --manifest splits/split.csv --data-root data/raw/hagrid/hagrid-sample-30k-384p \
+    --device mps --seed 42 --run-dir runs/baseline-split4343-42
+python3 train_merged.py --baseline runs/baseline-split4343-42/best.pt --manifest splits/split.csv \
+    --data-root data/raw/hagrid/hagrid-sample-30k-384p --kaggle-zip data/dataset2.zip \
+    --run-name merged-spatial-split4343-42
+```
+
+`data/dataset2.zip` is the Kaggle rock-paper-scissors archive (any zip with `rock/`, `paper/`, `scissors/` folders of PNGs works; duplicate files are skipped).
 # Webcam Rock Paper Scissors
 
 Train a CNN to recognize hand gestures and compare how two training setups handle dim light and background clutter. The webcam demo uses the classifier to play rock paper scissors.
