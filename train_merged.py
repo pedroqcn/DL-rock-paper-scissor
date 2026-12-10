@@ -1,5 +1,6 @@
 """Train a spatial classifier on frozen HaGRID features from both datasets."""
 
+import argparse
 import csv
 import hashlib
 import io
@@ -19,11 +20,14 @@ from model import CLASS_NAMES, SpatialGestureCNN
 PROJECT = Path(__file__).resolve().parent
 DATA = PROJECT / "data"
 BASELINE = PROJECT / "runs/local-baseline-42-20261208-005137-799576/best.pt"
+MANIFEST = DATA / "split-local-42.csv"
+HAGRID_ROOT = DATA / "hagrid-sample-30k-384p"
+KAGGLE_ZIP = DATA / "dataset2.zip"
 
 
-def kaggle_crops(stats):
+def kaggle_crops(stats, kaggle_zip=KAGGLE_ZIP):
     images, labels, seen = [], [], {}
-    with ZipFile(DATA / "dataset2.zip") as archive:
+    with ZipFile(kaggle_zip) as archive:
         for name in sorted(archive.namelist()):
             path = Path(name)
             if path.suffix.lower() != ".png" or path.parent.name not in CLASS_NAMES:
@@ -69,16 +73,17 @@ def features(model, batches, flip, device):
     return torch.cat(vectors), torch.cat(targets)
 
 
-def run():
+def run(baseline=BASELINE, manifest=MANIFEST, hagrid_root=HAGRID_ROOT, kaggle_zip=KAGGLE_ZIP, run_name=None):
+    baseline = Path(baseline).resolve()
     torch.manual_seed(42)
     device = "mps" if torch.backends.mps.is_available() else "cpu"
-    saved = torch.load(BASELINE, map_location="cpu", weights_only=True)
+    saved = torch.load(baseline, map_location="cpu", weights_only=True)
     model = SpatialGestureCNN().to(device)
     weights = {k.removeprefix("features."): v for k, v in saved["model_state_dict"].items()
                if k.startswith("features.")}
     model.features.load_state_dict(weights)
     model.eval()
-    samples = read_splits(DATA / "split-local-42.csv", DATA / "hagrid-sample-30k-384p")
+    samples = read_splits(Path(manifest), Path(hagrid_root))
     stats = tuple(torch.tensor(saved[k])[:, None, None] for k in ("mean", "std"))
 
     def hagrid(split):
@@ -88,15 +93,15 @@ def run():
     print(f"Extracting HaGRID training features on {device}", flush=True)
     hx, hy = features(model, hagrid("train"), True, device)
     print("Extracting Kaggle training features", flush=True)
-    kx, ky = features(model, kaggle_crops(stats), True, device)
+    kx, ky = features(model, kaggle_crops(stats, kaggle_zip), True, device)
     vx, vy = features(model, hagrid("val"), False, device)
     train = TensorDataset(torch.cat([hx, kx]), torch.cat([hy, ky]))
     batches = DataLoader(train, batch_size=128, shuffle=True)
     vx = vx.to(device)
     counts = {"hagrid_train": len(hy) // 2, "kaggle_train": len(ky) // 2, "hagrid_val": len(vy)}
     print(counts, flush=True)
-    run_dir = PROJECT / "runs" / datetime.now().strftime("merged-spatial-42-%Y%m%d-%H%M%S-%f")
-    run_dir.mkdir()
+    run_dir = PROJECT / "runs" / (run_name or datetime.now().strftime("merged-spatial-42-%Y%m%d-%H%M%S-%f"))
+    run_dir.mkdir(parents=True)
     optimizer = torch.optim.AdamW(model.classifier.parameters(), lr=0.0005)
     loss_fn = nn.CrossEntropyLoss()
     best, best_epoch = -1, 0
@@ -125,8 +130,8 @@ def run():
                 best, best_epoch = f1, epoch
                 checkpoint = dict(saved, model_state_dict=model.state_dict(), architecture="SpatialGestureCNN",
                                   condition="merged-spatial", epoch=epoch, val_macro_f1=f1,
-                                  val_accuracy=accuracy, base_checkpoint=str(BASELINE.relative_to(PROJECT)),
-                                  counts=counts)
+                                  val_accuracy=accuracy, base_checkpoint=str(baseline.relative_to(PROJECT)),
+                                  manifest=str(Path(manifest)), counts=counts)
                 torch.save(checkpoint, run_dir / "pending.pt")
                 (run_dir / "pending.pt").replace(run_dir / "best.pt")
             if epoch - best_epoch >= 8:
@@ -135,4 +140,11 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--baseline", type=Path, default=BASELINE, help="baseline best.pt to take conv weights from")
+    parser.add_argument("--manifest", type=Path, default=MANIFEST, help="split CSV (e.g. splits/split.csv)")
+    parser.add_argument("--data-root", type=Path, default=HAGRID_ROOT, help="extracted hagrid-sample-30k-384p folder")
+    parser.add_argument("--kaggle-zip", type=Path, default=KAGGLE_ZIP, help="Kaggle rock-paper-scissors zip")
+    parser.add_argument("--run-name", help="folder name under runs/ (default: timestamped)")
+    args = parser.parse_args()
+    run(args.baseline, args.manifest, args.data_root, args.kaggle_zip, args.run_name)

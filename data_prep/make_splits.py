@@ -352,6 +352,20 @@ def write_outputs(records, excluded, out_dir: Path, config: dict) -> None:
         json.dump(config, f, indent=2)
         f.write("\n")
 
+    # Same HaGRID rows in the format train.py / manifest_data.py / eval.evaluate read:
+    # image_path is relative to the extracted hagrid-sample-30k-384p folder, label is the
+    # class index (rock 0, paper 1, scissors 2). Kaggle rows have no hand box, so the
+    # training scripts load them separately from dataset2.zip.
+    hagrid_root = "hagrid-sample-30k-384p/"
+    with open(out_dir / "split.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["image_path", "participant_id", "label", "split", "x", "y", "width", "height"])
+        for r in records:
+            if r.source != "hagrid":
+                continue
+            image_path = r.path.split(hagrid_root, 1)[1]
+            w.writerow([image_path, r.participant_id, GESTURES.index(r.gesture), r.split, *r.box])
+
     # console table
     print(f"\n{'split':<6} {'source':<7} {'rock':>6} {'paper':>6} {'scis.':>6} {'all':>6} {'people':>7}")
     for row in rows:
@@ -363,7 +377,7 @@ def write_outputs(records, excluded, out_dir: Path, config: dict) -> None:
               f"{cells.get('scissors', 0):>6} {row['images']:>6} {row['hagrid_participants']:>7}")
     reasons = Counter(e["reason"] for e in excluded)
     print(f"\nExcluded {len(excluded)} images: " + ", ".join(f"{k}={v}" for k, v in reasons.most_common()))
-    print(f"Wrote {out_dir}/manifest.csv, summary.csv, excluded.csv, config.json")
+    print(f"Wrote {out_dir}/manifest.csv, split.csv, summary.csv, excluded.csv, config.json")
 
 
 def main() -> None:
