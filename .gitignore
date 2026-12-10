@@ -1,3 +1,20 @@
-/smoke_output
+/.venv/
+/data/
+/runs/
 __pycache__/
+.DS_Store
+
+# Raw and processed datasets stay out of git (HaGRID / Kaggle images, CC BY-SA 4.0)
+data/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+
+# macOS
+.DS_Store
+
+/smoke_output
 *.py[cod]
