@@ -5,6 +5,7 @@
 #
 #    SPACE = capture and play a round, Q = quit.
 #    For testing the basics, the computers move is chosen before the capture. 
+# Add --live for a continuous label. Add --save-crops DIR to collect labeled hand crops with R/P/S.
 # Live-trial mode (logs the webcam trials to CSV):
 #     python -m demo.game --checkpoint ... --model ... --trial-log results/live_trials.csv \
 #         --condition normal --tester darius
@@ -25,6 +26,7 @@ from demo.predictor import CLASS_NAMES, CheckpointPredictor, StubPredictor
 # winner table: BEATS[a] is the move that a beats
 BEATS = {0: 2, 1: 0, 2: 1}  # rock beats scissors, paper beats rock, scissors beats paper
 KEY_TO_LABEL = {ord("r"): 0, ord("p"): 1, ord("s"): 2}
+DEFAULT_ROI_FRAC = 0.55
 
 
 def round_outcome(player, computer):
@@ -33,9 +35,9 @@ def round_outcome(player, computer):
     return "win" if BEATS[player] == computer else "lose"
 
 
-def square_roi(frame_shape, frac=0.55):
+def square_roi(frame_shape, frac=DEFAULT_ROI_FRAC):
     h, w = frame_shape[:2]
-    side = int(min(h, w) * frac)
+    side = max(1, int(min(h, w) * frac))
     return (w - side) // 2, (h - side) // 2, side
 
 
@@ -59,10 +61,19 @@ def main():
     ap.add_argument("--checkpoint", help="path to the trained checkpoint (.pt)")
     ap.add_argument("--model", help="model class as 'module:ClassName', e.g. cnn.model:GestureCNN")
     ap.add_argument("--camera", type=int, default=0)
+    ap.add_argument("--live", action="store_true", help="Display the prediction on every camera frame.")
+    ap.add_argument("--roi-frac", type=float, default=DEFAULT_ROI_FRAC,
+                    help="Side of the hand square as a fraction of the shorter camera dimension (default: 0.55).")
+    ap.add_argument("--save-crops", metavar="DIR",
+                    help="Save R/P/S-labeled hand crops by gesture. Trial log defaults to DIR/trials.csv.")
     ap.add_argument("--trial-log", help="CSV path; enables live-trial mode")
     ap.add_argument("--condition", default="normal", help="normal / dim / cluttered (trial mode)")
     ap.add_argument("--tester", default="", help="who is doing the trial (trial mode)")
     args = ap.parse_args()
+    if not 0 < args.roi_frac <= 1:
+        ap.error("--roi-frac must be greater than 0 and at most 1")
+    if args.save_crops and not args.trial_log:
+        args.trial_log = os.path.join(args.save_crops, "trials.csv")
 
     if args.checkpoint:
         if not args.model:
@@ -96,8 +107,9 @@ def main():
                 print("Camera returned no frame.")
                 break
             frame = cv2.flip(frame, 1)  
-            x0, y0, side = square_roi(frame.shape)
+            x0, y0, side = square_roi(frame.shape, args.roi_frac)
             crop = frame[y0:y0 + side, x0:x0 + side].copy()
+            frame_prediction = predictor.predict(crop) if args.live else None
 
             view = frame.copy()
             cv2.rectangle(view, (x0, y0), (x0 + side, y0 + side), (0, 220, 255), 3)
@@ -105,6 +117,10 @@ def main():
             if not trial_writer:
                 draw_text(view, f"You {score['win']}  CPU {score['lose']}  Draw {score['draw']}",
                           (15, 35), 0.8)
+            if frame_prediction is not None:
+                live_label, live_probs, _ = frame_prediction
+                title = "Live" if args.checkpoint else "Live (random stub)"
+                draw_text(view, f"{title}: {CLASS_NAMES[live_label]} ({live_probs[live_label]:.0%})", (15, 65))
             for i, line in enumerate(last_lines):
                 draw_text(view, line, (15, view.shape[0] - 20 - 30 * (len(last_lines) - 1 - i)), 0.7)
             cv2.imshow(window, view)
@@ -115,7 +131,14 @@ def main():
 
             if trial_writer and key in KEY_TO_LABEL:
                 intended = KEY_TO_LABEL[key]
-                label, probs, latency = predictor.predict(crop)
+                label, probs, latency = frame_prediction or predictor.predict(crop)
+                if args.save_crops:
+                    gesture_dir = os.path.join(args.save_crops, CLASS_NAMES[intended])
+                    os.makedirs(gesture_dir, exist_ok=True)
+                    image_name = f"{time.time_ns()}_pred-{CLASS_NAMES[label]}.png"
+                    image_path = os.path.join(gesture_dir, image_name)
+                    if not cv2.imwrite(image_path, crop):
+                        raise OSError(f"Could not save the labeled crop to {image_path}")
                 trial_writer.writerow([time.strftime("%Y-%m-%d %H:%M:%S"), args.tester, args.condition,
                                        CLASS_NAMES[intended], CLASS_NAMES[label], int(label == intended),
                                        f"{probs[label]:.4f}", f"{latency:.2f}"])
@@ -126,7 +149,7 @@ def main():
                               "R/P/S: record trial   Q: quit"]
 
             elif not trial_writer and key == ord(" "):
-                label, probs, latency = predictor.predict(crop)
+                label, probs, latency = frame_prediction or predictor.predict(crop)
                 outcome = round_outcome(label, computer)
                 score[outcome] += 1
                 last_lines = [f"You: {CLASS_NAMES[label]} ({probs[label]:.0%})   "
